@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">RecyclerViewDsl</string>
+    <string name="compare_title">代码量对比</string>
+    <string name="compare_rule">两份源码都真实参与编译。行数由构建任务统计，排除空行、注释行、package 和 import。</string>
+    <string name="compare_note">两个列表渲染的是同一份数据。传统写法用 DiffUtil.Callback 手动实现增量刷新；RecyclerViewDsl 自带 DiffUtil，声明 payload 后还能只刷新变化的字段。</string>
+    <string name="compare_refresh">刷新第一条的标题</string>
+</resources>

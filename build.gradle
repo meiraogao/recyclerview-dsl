@@ -1,0 +1,22 @@
+plugins {
+    id 'com.android.library' version '8.5.2' apply false
+    id 'com.android.application' version '8.5.2' apply false
+    id 'org.jetbrains.kotlin.android' version '1.9.24' apply false
+}
+
+ext {
+    compileSdk = 34
+    minSdk = 21
+    targetSdk = 34
+    kotlinVersion = '1.9.24'
+    // JitPack 会把唯一发布产物的模块收敛成根坐标 com.github.<user>:<repo>:<tag>，
+    // 这里保持一致，让本地 publishToMavenLocal 的坐标和 JitPack 上的一致
+    publishGroup = 'com.github.meiraogao'
+    publishArtifact = 'recyclerview-dsl'
+    // 版本号必须和 git tag 保持一致（JitPack 用 tag 作为版本号），需要临时改版本时用 -PpublishVersion=xxx 覆盖
+    publishVersion = findProperty('publishVersion') ?: '1.0.0'
+}
+
+tasks.register('clean', Delete) {
+    delete rootProject.layout.buildDirectory
+}

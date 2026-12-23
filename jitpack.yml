@@ -1,0 +1,7 @@
+jdk:
+  - openjdk17
+before_install:
+  # 镜像里可能还没有 compileSdk 对应的 platform，已存在时忽略退出码
+  - sdkmanager "platforms;android-34" || true
+install:
+  - ./gradlew :library:publishToMavenLocal

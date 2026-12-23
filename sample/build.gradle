@@ -1,0 +1,124 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+// 对比页面要展示两份源码的原文和有效行数，这里在构建时从源文件生成，避免页面上的数字和代码脱节
+def compareSourceFiles = [
+        traditional: file('src/main/java/io/github/meiraogao/recyclerdsl/sample/compare/TraditionalList.kt'),
+        dsl        : file('src/main/java/io/github/meiraogao/recyclerdsl/sample/compare/DslList.kt')
+]
+def compareSourcesDir = layout.buildDirectory.dir('generated/compareSources')
+
+android {
+    namespace 'io.github.meiraogao.recyclerdsl.sample'
+    compileSdk rootProject.ext.compileSdk
+
+    defaultConfig {
+        applicationId 'io.github.meiraogao.recyclerdsl.sample'
+        minSdk rootProject.ext.minSdk
+        targetSdk rootProject.ext.targetSdk
+        versionCode 1
+        versionName rootProject.ext.publishVersion
+    }
+
+    buildTypes {
+        release {
+            // 开启 R8：库不依赖反射，混淆包能正常跑就说明没有隐藏的反射契约
+            // 用 debug 签名只是为了让示例包能直接装到设备上验证
+            minifyEnabled true
+            signingConfig signingConfigs.debug
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = '17'
+    }
+
+    buildFeatures {
+        viewBinding true
+    }
+
+    // 对比页面展示的源码来自真实参与编译的文件
+    sourceSets.main.java.srcDir(compareSourcesDir)
+}
+
+dependencies {
+    implementation project(':library')
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+    implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.8.7'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1'
+}
+
+def generateCompareSources = tasks.register('generateCompareSources') {
+    description = '统计对比页两份源码的有效行数，并生成 CompareSources.kt'
+    // 注意用 values() 显式调用：Groovy 里 map.values 会被当成取 key 为 values 的值
+    inputs.files(compareSourceFiles.values())
+    outputs.dir(compareSourcesDir)
+    doLast {
+        // 有效行：排除空行、注释行、package 和 import；两份文件用同一套口径
+        def countEffective = { List<String> lines ->
+            def count = 0
+            def inBlockComment = false
+            lines.each { line ->
+                def trimmed = line.trim()
+                if (inBlockComment) {
+                    if (trimmed.contains('*/')) inBlockComment = false
+                    return
+                }
+                if (trimmed.startsWith('/*')) {
+                    if (!trimmed.contains('*/')) inBlockComment = true
+                    return
+                }
+                if (!trimmed || trimmed.startsWith('//')) return
+                if (trimmed.startsWith('package ') || trimmed.startsWith('import ')) return
+                count++
+            }
+            return count
+        }
+        // 逐行写成 Kotlin 字符串字面量，避开 $ 模板和三引号的转义问题
+        def escape = { String line ->
+            line.replace('\\', '\\\\').replace('"', '\\"').replace('$', '\\$').replace('\t', '\\t')
+        }
+        def kotlinLines = { List<String> lines ->
+            lines.collect { "        \"${escape(it)}\"" }.join(',\n')
+        }
+
+        def sources = compareSourceFiles.collectEntries { name, sourceFile ->
+            def lines = sourceFile.readLines('UTF-8')
+            [name, [lines: lines, count: countEffective(lines)]]
+        }
+        def packageDir = new File(compareSourcesDir.get().asFile, 'io/github/meiraogao/recyclerdsl/sample/compare')
+        packageDir.mkdirs()
+        def text = """package io.github.meiraogao.recyclerdsl.sample.compare
+
+// 由 generateCompareSources 任务生成，请勿手改
+object CompareSources {
+    const val TRADITIONAL_LINES: Int = ${sources.traditional.count}
+    const val DSL_LINES: Int = ${sources.dsl.count}
+
+    val TRADITIONAL_CODE: String = listOf(
+${kotlinLines(sources.traditional.lines)}
+    ).joinToString("\\n")
+
+    val DSL_CODE: String = listOf(
+${kotlinLines(sources.dsl.lines)}
+    ).joinToString("\\n")
+}
+"""
+        new File(packageDir, 'CompareSources.kt').setText(text, 'UTF-8')
+    }
+}
+
+// 生成的源文件要赶在 Kotlin 编译之前就绪
+tasks.configureEach { task ->
+    if (task.name.startsWith('compile') && task.name.endsWith('Kotlin')) {
+        task.dependsOn(generateCompareSources)
+    }
+}
