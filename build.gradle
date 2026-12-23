@@ -14,7 +14,7 @@ ext {
     publishGroup = 'com.github.meiraogao'
     publishArtifact = 'recyclerview-dsl'
     // 版本号必须和 git tag 保持一致（JitPack 用 tag 作为版本号），需要临时改版本时用 -PpublishVersion=xxx 覆盖
-    publishVersion = findProperty('publishVersion') ?: '1.0.0'
+    publishVersion = findProperty('publishVersion') ?: '1.0.1'
 }
 
 tasks.register('clean', Delete) {

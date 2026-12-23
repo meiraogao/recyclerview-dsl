@@ -9,7 +9,10 @@ import io.github.meiraogao.recyclerdsl.items.ItemBinder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -20,6 +23,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import android.os.Looper
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
@@ -299,20 +304,204 @@ class RecyclerDslTest {
     fun `observe 订阅后自动提交数据并回调 onDataChange`() {
         val flow = MutableStateFlow<List<Any>>(emptyList())
         val sizes = mutableListOf<Int>()
-        recyclerView.setup {
+        val manual = ManualDispatcher()
+        val dsl = recyclerView.setup {
             items {
                 item<TextData, TestBinding>(
                     inflate = { _, parent, _ -> TestBinding(View(parent.context)) }
                 ) { }
             }
             events { onDataChange { sizes += it.size } }
-            observe(flow, CoroutineScope(Dispatchers.Unconfined))
         }
+        dsl.diffDispatcher = manual
+        dsl.observe(flow, CoroutineScope(Dispatchers.Unconfined))
+        manual.runAll()
+
         flow.value = listOf(TextData(1, "a"), TextData(2, "b"))
-        shadowOf(Looper.getMainLooper()).idle()
+        manual.runAll()
 
         assertEquals(listOf(0, 2), sizes)
         assertEquals(2, adapter().itemCount)
+    }
+
+    @Test
+    fun `submitAsync 算完 Diff 才落地`() {
+        val manual = ManualDispatcher()
+        val sizes = mutableListOf<Int>()
+        val dsl = textItemDsl(mutableListOf())
+        dsl.diffDispatcher = manual
+        dsl.events { onDataChange { sizes += it.size } }
+        var finished = false
+        CoroutineScope(Dispatchers.Unconfined).launch {
+            dsl.submitAsync(listOf(TextData(1, "a"), TextData(2, "b")))
+            finished = true
+        }
+
+        // Diff 还在排队：数据和 adapter 都不动
+        assertTrue(manual.hasPending)
+        assertFalse(finished)
+        assertTrue(dsl.currentItems.isEmpty())
+        assertEquals(0, adapter().itemCount)
+        assertTrue(sizes.isEmpty())
+
+        manual.runAll()
+
+        assertTrue(finished)
+        assertEquals(2, dsl.currentItems.size)
+        assertEquals(2, adapter().itemCount)
+        assertEquals(listOf(2), sizes)
+    }
+
+    @Test
+    fun `submitAsync 计算期间有更新的提交落地时丢弃过期结果`() {
+        val manual = ManualDispatcher()
+        val sizes = mutableListOf<Int>()
+        val dsl = textItemDsl(mutableListOf())
+        dsl.diffDispatcher = manual
+        dsl.events { onDataChange { sizes += it.size } }
+        CoroutineScope(Dispatchers.Unconfined).launch {
+            dsl.submitAsync(listOf(TextData(1, "a")))
+        }
+        assertTrue(manual.hasPending)
+
+        // 计算期间主线程又同步提交了一份更新的数据
+        dsl.submit(listOf(TextData(1, "a"), TextData(2, "b")))
+        manual.runAll()
+
+        assertEquals(listOf(TextData(1, "a"), TextData(2, "b")), dsl.currentItems)
+        assertEquals(listOf(2), sizes)
+    }
+
+    @Test
+    fun `submitAsync 布局期间提交会等这一帧结束后再落地`() {
+        val manual = ManualDispatcher()
+        lateinit var dsl: RecyclerDsl
+        var submitted = false
+        val submittingBinder = object : ItemBinder<TextData, RecyclerView.ViewHolder> {
+            override fun onCreate(inflater: LayoutInflater, parent: ViewGroup): RecyclerView.ViewHolder =
+                object : RecyclerView.ViewHolder(View(parent.context)) {}
+
+            override fun onBind(holder: RecyclerView.ViewHolder, data: TextData, position: Int) {
+                if (submitted) return
+                submitted = true
+                CoroutineScope(Dispatchers.Unconfined).launch {
+                    dsl.submitAsync(listOf(TextData(1, "a"), TextData(2, "b")))
+                }
+            }
+        }
+        dsl = recyclerView.setup { items { binder(submittingBinder) } }
+        dsl.diffDispatcher = manual
+        dsl.submit(listOf(TextData(1, "a")))
+
+        layoutRecyclerView()
+        // 布局期间不能派发更新：快照要等这一帧结束才开始拍
+        assertEquals(1, dsl.currentItems.size)
+        assertFalse(manual.hasPending)
+
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(manual.hasPending)
+
+        manual.runAll()
+        assertEquals(2, dsl.currentItems.size)
+        assertEquals(2, adapter().itemCount)
+    }
+
+    @Test
+    fun `submitAsync 在 release 后不落地`() {
+        val manual = ManualDispatcher()
+        val dsl = textItemDsl(mutableListOf())
+        dsl.diffDispatcher = manual
+        CoroutineScope(Dispatchers.Unconfined).launch {
+            dsl.submitAsync(listOf(TextData(1, "a")))
+        }
+        assertTrue(manual.hasPending)
+
+        dsl.release()
+        manual.runAll()
+
+        assertTrue(dsl.currentItems.isEmpty())
+        assertNull(recyclerView.adapter)
+    }
+
+    @Test
+    fun `submitAsync 提交未注册的数据类型时报错`() {
+        val manual = ManualDispatcher()
+        val dsl = textItemDsl(mutableListOf())
+        dsl.diffDispatcher = manual
+        val error = AtomicReference<Throwable>()
+        CoroutineScope(Dispatchers.Unconfined).launch {
+            runCatching { dsl.submitAsync(listOf(HeaderData(1, "h"))) }.onFailure { error.set(it) }
+        }
+
+        assertTrue(error.get() is IllegalStateException)
+        assertTrue(error.get()!!.message!!.contains(HeaderData::class.java.name))
+        assertFalse(manual.hasPending)
+        assertTrue(dsl.currentItems.isEmpty())
+    }
+
+    @Test
+    fun `submitAsync 的 Diff 不在主线程计算`() {
+        val loopers = CopyOnWriteArrayList<Looper?>()
+        val dsl = recyclerView.setup {
+            items {
+                item<TextData, TestBinding>(
+                    inflate = { _, parent, _ -> TestBinding(View(parent.context)) }
+                ) { }
+            }
+            diff { sameItem { _, _ -> loopers += Looper.myLooper(); false } }
+        }
+        dsl.submit(listOf(TextData(1, "a")))
+        loopers.clear()
+
+        val done = AtomicBoolean(false)
+        val error = AtomicReference<Throwable>()
+        Thread {
+            runCatching { runBlocking { dsl.submitAsync(listOf(TextData(1, "b"))) } }
+                .onFailure { error.set(it) }
+            done.set(true)
+        }.apply { start() }
+
+        // 后台线程算完要回主线程落地，这里不停驱动主线程队列直到结束
+        var waited = 0
+        while (!done.get() && waited < 400) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(5)
+            waited++
+        }
+
+        assertNull(error.get())
+        assertTrue(done.get())
+        assertTrue(loopers.isNotEmpty())
+        assertNotEquals(Looper.getMainLooper(), loopers.first())
+        assertEquals(1, dsl.currentItems.size)
+    }
+
+    @Test
+    fun `observe 高频发射只保留最新值`() {
+        val flow = MutableStateFlow<List<Any>>(emptyList())
+        val sizes = mutableListOf<Int>()
+        val manual = ManualDispatcher()
+        val dsl = recyclerView.setup {
+            items {
+                item<TextData, TestBinding>(
+                    inflate = { _, parent, _ -> TestBinding(View(parent.context)) }
+                ) { }
+            }
+            events { onDataChange { sizes += it.size } }
+        }
+        dsl.diffDispatcher = manual
+        dsl.observe(flow, CoroutineScope(Dispatchers.Unconfined))
+        manual.runAll()
+        assertEquals(listOf(0), sizes)
+
+        // 第一份数据开始算 Diff 后，后面两次发射只保留最新的一次
+        flow.value = listOf(TextData(1, "a"), TextData(2, "b"))
+        flow.value = listOf(TextData(1, "a"), TextData(2, "b"), TextData(3, "c"))
+        flow.value = listOf(TextData(1, "a"), TextData(2, "b"), TextData(3, "c"), TextData(4, "d"))
+        manual.runAll()
+
+        assertEquals(listOf(0, 2, 4), sizes)
+        assertEquals(4, adapter().itemCount)
     }
 
     @Test

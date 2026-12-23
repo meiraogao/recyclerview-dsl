@@ -6,6 +6,8 @@ import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewbinding.ViewBinding
 import io.github.meiraogao.recyclerdsl.items.ItemBinder
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlin.coroutines.CoroutineContext
 
 /** 测试用 ViewBinding：不需要 AGP 生成的类，inflate 由调用方传入的 lambda 提供 */
 class TestBinding(private val rootView: View) : ViewBinding {
@@ -50,3 +52,25 @@ fun fixedHeightView(parent: ViewGroup, height: Int): View =
     View(parent.context).apply {
         layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, height)
     }
+
+/**
+ * 手动调度的协程调度器：任务先排队，由测试决定什么时候执行，
+ * 用来断言「Diff 算完之前界面不动、算完才落地」。
+ */
+class ManualDispatcher : CoroutineDispatcher() {
+    private val queue = ArrayDeque<Runnable>()
+
+    val hasPending: Boolean get() = synchronized(queue) { queue.isNotEmpty() }
+
+    override fun dispatch(context: CoroutineContext, block: Runnable) {
+        synchronized(queue) { queue.addLast(block) }
+    }
+
+    /** 依次执行队列里的任务，执行期间新排进来的任务也会执行；[limit] 只用来防止死循环 */
+    fun runAll(limit: Int = 20) {
+        repeat(limit) {
+            val next = synchronized(queue) { queue.removeFirstOrNull() } ?: return
+            next.run()
+        }
+    }
+}
