@@ -477,7 +477,7 @@ class RecyclerDslTest {
     }
 
     @Test
-    fun `observe 高频发射只保留最新值`() {
+    fun `observe 高频发射合并排队中间值且保留正在计算的结果`() {
         val flow = MutableStateFlow<List<Any>>(emptyList())
         val sizes = mutableListOf<Int>()
         val manual = ManualDispatcher()
@@ -494,7 +494,8 @@ class RecyclerDslTest {
         manual.runAll()
         assertEquals(listOf(0), sizes)
 
-        // 第一份数据开始算 Diff 后，后面两次发射只保留最新的一次
+        // conflate 标准语义：size=2 已进入 onEach 开始计算，本次照常落地；
+        // 它计算期间发射的 size=3 和 size=4 在队列里合并成 size=4，随后只再落地 size=4
         flow.value = listOf(TextData(1, "a"), TextData(2, "b"))
         flow.value = listOf(TextData(1, "a"), TextData(2, "b"), TextData(3, "c"))
         flow.value = listOf(TextData(1, "a"), TextData(2, "b"), TextData(3, "c"), TextData(4, "d"))

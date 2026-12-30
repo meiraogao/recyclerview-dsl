@@ -73,12 +73,12 @@ class LayoutScope internal constructor(
         addedDecorations += decoration
     }
 
-    /** 线性列表间距：item 之间留 [space]，首尾额外留 [first] / [last] */
+    /** 线性列表间距：item 之间留 [space]，首尾额外留 [first] / [last]；适配反向布局与横向 RTL */
     fun spacing(space: Int, first: Int = space, last: Int = space) {
         decoration(SpacingDecoration(space, first, last))
     }
 
-    /** 网格间距：列之间留 [horizontal]，行之间留 [vertical]，网格四周不留边距 */
+    /** 网格间距：列之间留 [horizontal]，行之间留 [vertical]，网格四周不留边距；适配反向布局与 RTL */
     fun gridSpacing(horizontal: Int, vertical: Int = horizontal) {
         decoration(GridSpacingDecoration(horizontal, vertical))
     }

@@ -5,6 +5,7 @@ import android.content.res.Resources
 import android.os.Bundle
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import io.github.meiraogao.recyclerdsl.RecyclerDsl
 import io.github.meiraogao.recyclerdsl.items.payload
 import io.github.meiraogao.recyclerdsl.sample.compare.CompareActivity
 import io.github.meiraogao.recyclerdsl.sample.databinding.ActivityMainBinding
@@ -24,13 +25,14 @@ class MainActivity : AppCompatActivity() {
     private val dataFlow = MutableStateFlow<List<Any>>(initialData())
     private var nextId = 100L
     private var updateCount = 0
+    private lateinit var dsl: RecyclerDsl
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        binding.recyclerView.setup {
+        dsl = binding.recyclerView.setup {
             layout {
                 linear()
                 spacing(space = 8.dp)
@@ -92,6 +94,12 @@ class MainActivity : AppCompatActivity() {
         binding.compareButton.setOnClickListener {
             startActivity(Intent(this, CompareActivity::class.java))
         }
+    }
+
+    override fun onDestroy() {
+        // 库在视图树生命周期 ON_DESTROY 时会自动 release，这里显式释放做双保险（release 幂等）
+        if (::dsl.isInitialized) dsl.release()
+        super.onDestroy()
     }
 
     private fun initialData(): List<Any> = listOf(
