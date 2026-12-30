@@ -67,6 +67,12 @@ class CompareActivity : AppCompatActivity() {
         dsl.submit(rows)
     }
 
+    override fun onDestroy() {
+        // 生命周期 ON_DESTROY 已会自动 release，这里提前显式释放（幂等）确保 adapter 立即解绑
+        if (::dsl.isInitialized) dsl.release()
+        super.onDestroy()
+    }
+
     private fun initialRows(): List<RowData> = (1..8).map { RowData(it.toLong(), "标题 $it", "副标题 $it") }
 
     private fun View.setWeight(weight: Float) {
