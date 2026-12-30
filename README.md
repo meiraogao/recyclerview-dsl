@@ -38,12 +38,12 @@ dependencyResolutionManagement {
 ```groovy
 // app/build.gradle
 dependencies {
-    implementation 'com.github.meiraogao:recyclerview-dsl:1.0.1'
+    implementation 'com.github.meiraogao:recyclerview-dsl:1.0.2'
 }
 ```
 
 - 坐标是 `com.github.meiraogao:recyclerview-dsl:<tag>`，不带模块名：仓库里只有 `:library` 会发布产物，JitPack 会把它收敛成根坐标
-- tag 必须和根 `build.gradle` 里的 `publishVersion` 一致（默认 `1.0.1`，可用 `-PpublishVersion=xxx` 覆盖）
+- tag 必须和根 `build.gradle` 里的 `publishVersion` 一致（默认 `1.0.2`，可用 `-PpublishVersion=xxx` 覆盖）
 - 构建状态以 <https://jitpack.io/#meiraogao/recyclerview-dsl> 为准
 - 使用 `item` 需要在 app 里开启 ViewBinding：`android { buildFeatures { viewBinding true } }`
 
